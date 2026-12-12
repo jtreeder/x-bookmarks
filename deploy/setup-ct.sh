@@ -9,6 +9,7 @@
 #   /etc/xbm/xbm.env              config + secrets (0640 root:xbm)
 #   /var/lib/xbm                  database, backups, model cache, OAuth state
 set -euo pipefail
+umask 022  # code/venvs must be readable by the service user; secrets get explicit modes
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin  # pct exec / lxc-attach give a minimal PATH
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANG=C.UTF-8
 
@@ -39,7 +40,6 @@ id xbm >/dev/null 2>&1 || useradd --system --home-dir /var/lib/xbm --shell /usr/
 install -d -o xbm -g xbm -m 0750 /var/lib/xbm /var/lib/xbm/backups /var/lib/xbm/models /var/lib/xbm/fastmcp /var/lib/xbm/locks
 install -d -o root -g xbm -m 0750 /etc/xbm
 if [[ ! -f /etc/xbm/xbm.env ]]; then
-  umask 027
   cat >/etc/xbm/xbm.env <<EOF
 # xbm configuration. Managed by xbm-configure; safe to edit by hand.
 # Values are single-quoted; restart with: systemctl restart xbm-server
@@ -64,6 +64,7 @@ if [[ ! -f $REL/.ok ]]; then
   git -C "$REPO" rev-parse HEAD >"$REL/COMMIT"
   touch "$REL/.ok"
 fi
+chmod -R go+rX "$REL"  # repair releases built under a restrictive umask
 PREV="$(readlink -f /opt/xbm/current 2>/dev/null || true)"
 ln -sfn "$REL" /opt/xbm/current.new && mv -T /opt/xbm/current.new /opt/xbm/current
 [[ -n "$PREV" && "$PREV" != "$REL" ]] && echo "$PREV" >/opt/xbm/previous
