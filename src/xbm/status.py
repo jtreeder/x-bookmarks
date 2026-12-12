@@ -25,7 +25,7 @@ def report(conn: sqlite3.Connection, settings: Settings) -> dict:
     enr = {r[0]: r[1] for r in conn.execute("SELECT status, COUNT(*) FROM enrichment GROUP BY status")}
     embedded = one("SELECT COUNT(*) FROM embed_meta")
     jobs = {}
-    for name in ("cycle", "mirror", "backup"):
+    for name in ("cycle", "scout", "mirror", "backup"):
         last = conn.execute("SELECT * FROM job_runs WHERE job = ? ORDER BY id DESC LIMIT 1", (name,)).fetchone()
         last_ok = conn.execute("SELECT finished_at FROM job_runs WHERE job = ? AND ok = 1 ORDER BY id DESC LIMIT 1", (name,)).fetchone()
         if last:

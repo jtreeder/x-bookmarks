@@ -249,6 +249,23 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("mirror", help="rewrite the Google Sheet mirror").set_defaults(fn=_mirror)
 
+    def _scout(a):
+        from . import scout
+
+        return _simple_job("scout", scout.run, get_settings().hc_scout_url)
+
+    sub.add_parser("scout", help="daily X search for Bay Area events/people (budget-capped)").set_defaults(fn=_scout)
+
+    def _scout_feed(a):
+        from . import scout
+
+        print(json.dumps(scout.feed(_conn(), get_settings(), days=a.days), indent=2))
+        return 0
+
+    sp = sub.add_parser("scout-feed", help="print the scout feed")
+    sp.add_argument("--days", type=int, default=7)
+    sp.set_defaults(fn=_scout_feed)
+
     sp = sub.add_parser("status", help="health summary (exit 2 if unhealthy)")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(fn=cmd_status)

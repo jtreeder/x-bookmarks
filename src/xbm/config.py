@@ -74,6 +74,16 @@ class Settings(BaseSettings):
     hc_mirror_url: str = ""
     hc_backup_url: str = ""
 
+    # Scout (daily X search for Bay Area events/people); hard daily cap bounds cost
+    scout_daily_post_cap: int = 120  # 120 x $0.005 = $0.60/day worst case
+    scout_per_query: int = 25
+    scout_feed_key: SecretStr = SecretStr("")  # capability key for /scout/feed (read by the event radar)
+    scout_interests: str = (
+        "hardware, BCI / neurotech, neural implants, bioelectronics, physical AI and robotics, materials science and "
+        "engineering, microfabrication / MEMS / semiconductors, AI-assisted hardware development; neuro community get-togethers"
+    )
+    hc_scout_url: str = ""
+
     backup_keep_days: int = 14
     categories_file: Path | None = None
 

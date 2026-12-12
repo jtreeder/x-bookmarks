@@ -116,7 +116,7 @@ ask XBM_HC_BACKUP_URL "Ping URL for the nightly backup (optional)"
 
 # ------------------------------------------------------------------- start
 c "== 6/6 Start services"
-systemctl enable --quiet xbm-server.service xbm-cycle.timer xbm-backup.timer xbm-mirror.timer xbm-healthwatch.timer
+systemctl enable --quiet xbm-server.service xbm-cycle.timer xbm-backup.timer xbm-mirror.timer xbm-healthwatch.timer xbm-scout.timer
 systemctl restart xbm-server.service
 for _ in $(seq 1 60); do curl -fsS --max-time 3 http://127.0.0.1:8765/healthz >/dev/null 2>&1 && break; sleep 1; done
 if ! curl -fsS --max-time 3 http://127.0.0.1:8765/healthz >/dev/null 2>&1; then

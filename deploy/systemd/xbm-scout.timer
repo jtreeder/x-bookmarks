@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily xbm scout, before the 12:13 PT event radar
+
+[Timer]
+OnCalendar=*-*-* 11:31:00 America/Los_Angeles
+Persistent=true
+RandomizedDelaySec=5min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

@@ -226,6 +226,21 @@ def create_app():
         finally:
             c.close()
 
+    @mcp.tool(annotations=ro)
+    def scout_feed(
+        days: Annotated[int, Field(ge=1, le=60, description="Look back this many days")] = 7,
+        min_score: Annotated[int, Field(ge=0, le=10)] = 7,
+    ) -> dict:
+        """Bay Area events, groups, people and opportunities found by the daily X scout,
+        scored for relevance to the user's career. Events include date/venue/link when the post had them."""
+        from . import scout
+
+        c = _db()
+        try:
+            return scout.feed(c, get_settings(), min_score=min_score, days=days)
+        finally:
+            c.close()
+
     # ---- public routes ---------------------------------------------------
 
     @mcp.custom_route("/healthz", methods=["GET"])
@@ -284,6 +299,26 @@ def create_app():
         except XAuthError as e:
             return page("X authorization failed", f"<p>{html.escape(str(e))}</p>", 400)
         return page("Connected", f"<p>Bookmarks for <b>@{html.escape(username)}</b> will now sync automatically. You can close this tab.</p>")
+
+    @mcp.custom_route("/scout/feed", methods=["GET"])
+    async def scout_feed_route(req: Request) -> Response:
+        """Read-only JSON for the cloud event radar, which can't hold OAuth
+        tokens. Protected by a 256-bit capability key; constant-time compare."""
+        import hmac
+
+        from . import scout
+
+        want = get_settings().scout_feed_key.get_secret_value()
+        got = req.query_params.get("key", "")
+        if len(want) < 32 or not hmac.compare_digest(got.encode(), want.encode()):
+            return JSONResponse({"error": "not found"}, status_code=404)
+        days = max(1, min(30, int(req.query_params.get("days", "3") or 3)))
+        c = _db()
+        try:
+            body = scout.feed(c, get_settings(), days=days)
+        finally:
+            c.close()
+        return JSONResponse(body, headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
 
     fails: list[float] = []
 

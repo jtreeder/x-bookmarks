@@ -1,0 +1,96 @@
+import json
+from types import SimpleNamespace
+
+import httpx
+import respx
+from conftest import gql_tweet  # noqa: F401  (keeps fixture module import order stable)
+from starlette.testclient import TestClient
+
+from xbm import scout, server, xapi
+
+SEARCH = "https://api.x.com/2/tweets/search/recent"
+
+
+def _seed_token(conn):
+    xapi._save_tokens(conn, {"access_token": "a0", "refresh_token": "r0", "expires_in": 7200}, user_id="U1", username="jt")
+
+
+def _page(ids, newest=None):
+    return {"data": [{"id": i, "text": f"Neurotech happy hour in Oakland {i} https://lu.ma/x{i}", "author_id": f"u{i}",
+                      "created_at": "2026-12-12T10:00:00.000Z",
+                      "entities": {"urls": [{"expanded_url": f"https://lu.ma/x{i}"}]}} for i in ids],
+            "meta": {"newest_id": newest or (ids[0] if ids else None), "result_count": len(ids)}}
+
+
+@respx.mock
+def test_fetch_uses_since_id_and_respects_cap(conn, settings, monkeypatch):
+    _seed_token(conn)
+    monkeypatch.setattr(settings, "scout_daily_post_cap", 3)
+    route = respx.get(SEARCH).mock(side_effect=[httpx.Response(200, json=_page(["3", "2"])),
+                                                 httpx.Response(200, json=_page(["5"]))])
+    q = {"a": "neurotech", "b": "hardware", "c": "materials"}
+    res = scout.fetch(conn, settings, q)
+    assert res["new_posts"] == 3 and res["skipped_for_cap"] == ["c"]  # cap hit before the third query
+    assert "since_id" not in str(route.calls[0].request.url) and "max_results=10" in str(route.calls[0].request.url)
+    assert conn.execute("SELECT since_id FROM scout_queries WHERE name='a'").fetchone()[0] == "3"
+    # next day: since_id is sent, so already-paid posts are never re-read
+    monkeypatch.setattr(scout, "_today", lambda: "2099-01-01")
+    route2 = respx.get(SEARCH).mock(return_value=httpx.Response(200, json=_page([], newest=None)))
+    scout.fetch(conn, settings, {"a": "neurotech"})
+    assert "since_id=3" in str(route2.calls.last.request.url)
+
+
+def _fake_api(verdicts):
+    def create(**kw):
+        ids = [chunk.split("]")[0].strip() for chunk in kw["messages"][0]["content"].split("[id ")[1:]]
+        items = [dict(verdicts.get(i, {"kind": "noise", "score": 1, "reason": "meh"}), id=i) for i in ids]
+        return SimpleNamespace(content=[SimpleNamespace(type="tool_use", input={"items": items})])
+    return SimpleNamespace(messages=SimpleNamespace(create=create))
+
+
+def _insert(conn, pid, text="x"):
+    conn.execute("INSERT INTO scout_posts(id, query, author_id, text, created_at, urls_json, first_seen) VALUES(?,?,?,?,?,?,?)",
+                 (pid, "q", "a" + pid, text, "2026-12-12T00:00:00Z", "[]", "2099-01-01T00:00:00Z"))
+
+
+def test_triage_and_feed(conn, settings, monkeypatch):
+    for pid in ("1", "2", "3", "4"):
+        _insert(conn, pid)
+    api = _fake_api({
+        "1": {"kind": "event", "score": 9, "reason": "neurotech mixer in Oakland",
+              "event": {"title": "NeuroTech Oakland", "date": "2099-02-01", "city": "Oakland", "link": "https://lu.ma/n"}},
+        "2": {"kind": "event", "score": 8, "reason": "past event", "event": {"date": "2000-01-01"}},
+        "3": {"kind": "person", "score": 8, "reason": "BCI founder hosting dinners"},
+        "4": {"kind": "event", "score": 9, "reason": "bad date", "event": {"date": "next Tuesday"}},
+    })
+    assert scout.triage(conn, settings, api=api) == {"triaged": 4}
+    monkeypatch.setattr(scout, "_today", lambda: "2099-01-15")
+    f = scout.feed(conn, settings, days=365000)
+    titles = [e.get("event", {}).get("title") for e in f["events"]]
+    assert "NeuroTech Oakland" in titles
+    assert all(e.get("event", {}).get("date") != "2000-01-01" for e in f["events"])  # past events dropped
+    assert any(e["why"] == "bad date" for e in f["events"])  # unparseable date kept, date nulled
+    assert f["people_groups_opportunities"][0]["kind"] == "person"
+    assert conn.execute("SELECT event_date FROM scout_posts WHERE id='4'").fetchone()[0] is None
+
+
+def test_upgrade_suggestion(conn, settings):
+    assert scout.upgrade_suggestion(conn) is None
+    for a in range(9):
+        for k in range(2):
+            pid = f"{a}{k}"
+            _insert(conn, pid)
+            conn.execute("UPDATE scout_posts SET author_id=?, score=7, kind='event', triaged=1, first_seen=? WHERE id=?",
+                         (f"auth{a}", "2099-01-01T00:00:00Z", pid))
+    assert "9 accounts" in scout.upgrade_suggestion(conn)
+
+
+def test_feed_route_requires_key(settings, monkeypatch):
+    monkeypatch.setattr(server, "_load_embedder", lambda s: None)
+    key = "k" * 40
+    monkeypatch.setattr(settings, "scout_feed_key", type(settings.scout_feed_key)(key))
+    http = TestClient(server.create_app().http_app(path="/mcp"))
+    assert http.get("/scout/feed").status_code == 404
+    assert http.get("/scout/feed", params={"key": "wrong"}).status_code == 404
+    r = http.get("/scout/feed", params={"key": key})
+    assert r.status_code == 200 and set(json.loads(r.text)) >= {"events", "people_groups_opportunities"}

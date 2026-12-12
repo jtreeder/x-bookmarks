@@ -130,6 +130,38 @@ MIGRATIONS: list[str] = [
       AND (SELECT COUNT(*) FROM bookmarks b2 WHERE b2.first_seen_at <=
            strftime('%Y-%m-%dT%H:%M:%SZ', (SELECT MIN(first_seen_at) FROM bookmarks), '+10 minutes')) > 20;
     """,
+    # 4: scout - daily X search for Bay Area events / groups / people
+    """
+    CREATE TABLE scout_queries (
+        name      TEXT PRIMARY KEY,
+        since_id  TEXT,
+        last_run  TEXT
+    );
+    CREATE TABLE scout_posts (
+        id          TEXT PRIMARY KEY,
+        query       TEXT NOT NULL,
+        author_id   TEXT,
+        username    TEXT,
+        text        TEXT NOT NULL,
+        created_at  TEXT,
+        urls_json   TEXT NOT NULL DEFAULT '[]',
+        first_seen  TEXT NOT NULL,
+        triaged     INTEGER NOT NULL DEFAULT 0,
+        kind        TEXT,
+        score       INTEGER,
+        reason      TEXT,
+        event_json  TEXT,
+        event_date  TEXT,
+        reported_at TEXT
+    );
+    CREATE INDEX scout_posts_pending ON scout_posts(triaged);
+    CREATE INDEX scout_posts_feed ON scout_posts(kind, score, event_date);
+    CREATE TABLE scout_usage (
+        day       TEXT PRIMARY KEY,
+        posts     INTEGER NOT NULL DEFAULT 0,
+        users     INTEGER NOT NULL DEFAULT 0
+    );
+    """,
 ]
 
 

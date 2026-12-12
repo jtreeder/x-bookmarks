@@ -51,6 +51,10 @@ EOF
   chmod 0640 /etc/xbm/xbm.env
 fi
 
+if ! grep -q '^XBM_SCOUT_FEED_KEY=' /etc/xbm/xbm.env; then
+  printf "XBM_SCOUT_FEED_KEY='%s'\n" "$(head -c 32 /dev/urandom | base64 | tr -d '/+=\n')" >>/etc/xbm/xbm.env
+fi
+
 log "release $SHA"
 REL=/opt/xbm/releases/$SHA
 install -d -m 0755 /opt/xbm /opt/xbm/releases && chmod 0755 /opt/xbm /opt/xbm/releases
