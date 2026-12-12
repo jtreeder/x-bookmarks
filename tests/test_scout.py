@@ -149,3 +149,30 @@ def test_people_search_classifies_and_flags(conn, settings, monkeypatch):
     rep = people.report(conn)
     assert rep["people"][0]["username"] == "@eng1" and rep["people"][0]["url"] == "https://x.com/eng1"
     assert people.run(conn, settings, budget_usd=0.05, per_company=10)["errors"]["Neuralink"] == "skipped: budget"
+
+
+@respx.mock
+def test_people_following_strategy_budget_and_skip(conn, settings, monkeypatch):
+    from xbm import people
+
+    _seed_token(conn)
+    respx.get(url__regex=r".*/users/by\?.*").respond(200, json={"data": [
+        {"id": "10", "username": "bigco", "public_metrics": {"following_count": 5000}},
+        {"id": "11", "username": "smallco", "public_metrics": {"following_count": 3}}]})
+    fol = respx.get(url__regex=r".*/users/11/following.*").mock(side_effect=[
+        httpx.Response(200, json={"data": [{"id": "1", "username": "eng"}, {"id": "10", "username": "bigco"}],
+                                  "meta": {"next_token": "t"}}),
+        httpx.Response(200, json={"data": [{"id": "2", "username": "pm"}], "meta": {}})])
+
+    def create(**kw):
+        assert "following lists" in kw["system"]
+        return SimpleNamespace(content=[SimpleNamespace(type="tool_use", input={"summary": "s", "people": [
+            {"username": "eng", "kind": "employee", "company": "smallco", "role": "", "score": 8, "why": "y"},
+            {"username": "pm", "kind": "employee", "company": "smallco", "role": "", "score": 5, "why": "y"}]})])
+
+    monkeypatch.setattr(people.anthropic, "Anthropic", lambda **kw: SimpleNamespace(messages=SimpleNamespace(create=create)))
+    res = people.run_following(conn, settings, budget_usd=1.0, max_following=400)
+    assert res["skipped"] == {"bigco": 5000} and res["read"] == {"smallco": 3} and res["people"] == 2
+    assert "pagination_token=t" in str(fol.calls[1].request.url)
+    assert res["x_cost_usd"] == 0.05  # 2 org lookups + 3 followed accounts
+    assert people.report(conn)["people"][0]["followed_by"] == "smallco"

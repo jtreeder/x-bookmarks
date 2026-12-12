@@ -83,7 +83,7 @@ def _affiliation(u: dict, inc: dict[str, dict]) -> str:
     return (org or {}).get("username") or a.get("description") or ""
 
 
-def _classify(api: anthropic.Anthropic, settings: Settings, users: list[dict]) -> dict:
+def _classify(api: anthropic.Anthropic, settings: Settings, users: list[dict], source: str) -> dict:
     body = "\n".join(
         f"@{u['username']} | {u.get('name', '')} | company searched: {u['_company']} | "
         f"affiliation badge: {u.get('_aff') or 'none'} | followers {u.get('public_metrics', {}).get('followers_count', 0)} | "
@@ -93,8 +93,7 @@ def _classify(api: anthropic.Anthropic, settings: Settings, users: list[dict]) -
     )
     msg = api.messages.create(
         model=settings.enrich_model, max_tokens=8000,
-        system=(f"{settings.owner_context} He lives in Oakland. These accounts came from an X people search for "
-                "companies he tracks. Decide who actually works or worked there (bio or affiliation badge must say so; "
+        system=(f"{settings.owner_context} He lives in Oakland. These accounts came from {source}. Decide who actually works or worked there (bio or affiliation badge must say so; "
                 "do not guess from interest alone) and score whether he should follow them. Fan, news, parody and "
                 "investor-hype accounts are fan_or_news. Classify every account. Call record_people."),
         tools=[PEOPLE_TOOL], tool_choice={"type": "tool", "name": "record_people"},
@@ -130,27 +129,97 @@ def run(conn: sqlite3.Connection, settings: Settings, budget_usd: float = 2.0, p
                 u["_company"], u["_aff"] = label, _affiliation(u, inc)
                 seen[u["id"]] = u
     users = list(seen.values())
-    known = {r[0].lower() for r in conn.execute("SELECT DISTINCT t.author_username FROM tweets t JOIN bookmarks b ON b.tweet_pk = t.pk "
-                                     "WHERE t.author_username IS NOT NULL")}
     result: dict[str, Any] = {"people": [], "summary": "no accounts returned"}
     if users:
-        result = _classify(api, settings, users)
-    by_name = {u["username"].lower(): u for u in users}
-    for p in result.get("people", []):
-        u = by_name.get(str(p.get("username", "")).lstrip("@").lower(), {})
-        p["url"] = f"https://x.com/{u.get('username') or p.get('username')}"
-        p["followers"] = (u.get("public_metrics") or {}).get("followers_count")
-        p["bio"] = (u.get("description") or "")[:200]
-        p["location"] = u.get("location", "")
-        p["affiliation"] = u.get("_aff", "")
-        p["in_bookmarks"] = (u.get("username") or "").lower() in known
-    result["people"].sort(key=lambda p: -p.get("score", 0))
-    report = {"generated": utcnow(), "x_cost_usd": round(budget.spent, 3), "accounts_seen": len(users),
+        result = _classify(api, settings, users, "an X people search (name/handle match) for companies he tracks")
+    _decorate(conn, result, users)
+    report = {"generated": utcnow(), "strategy": "user search", "x_cost_usd": round(budget.spent, 3), "accounts_seen": len(users),
               "errors": errors, **result}
     with tx(conn):
         kv_set(conn, "people_report", report)
     real = [p for p in result.get("people", []) if p.get("kind") in ("employee", "former_employee", "founder_exec")]
     return {"x_cost_usd": report["x_cost_usd"], "accounts_seen": len(users), "people": len(real), "errors": errors}
+
+
+COMPANY_HANDLES = ["neuralink", "synchroninc", "paradromics", "PrecisionNeuro_", "BlackrockNeuro_", "merge",
+                   "axoft_us", "motifneuro", "ArborNeuro", "physical_int", "AsteraInstitute"]
+
+
+def run_following(conn: sqlite3.Connection, settings: Settings, budget_usd: float = 1.75,
+                  max_following: int = 400) -> dict:
+    """Second strategy: official company accounts mostly follow their own staff,
+    so read each company's following list (cheapest lists first, skipping
+    any longer than max_following) and classify those accounts."""
+    xc = XClient(conn, settings)
+    api = anthropic.Anthropic(api_key=settings.anthropic_api_key.get_secret_value(), max_retries=4, timeout=180)
+    budget = Budget(budget_usd)
+    page = _get(xc, "/users/by", {"usernames": ",".join(COMPANY_HANDLES), "user.fields": "public_metrics"})
+    orgs = page.get("data") or []
+    budget.add(len(orgs) * PRICE_USER)
+    orgs.sort(key=lambda o: (o.get("public_metrics") or {}).get("following_count", 10**9))
+    seen: dict[str, dict] = {}
+    done, skipped = {}, {}
+    org_ids = {o["id"] for o in orgs}
+    for o in orgs:
+        n = (o.get("public_metrics") or {}).get("following_count", 0)
+        if n > max_following or not budget.can(n * PRICE_USER):
+            skipped[o["username"]] = n
+            continue
+        token: str | None = None
+        got = 0
+        while True:
+            params: dict[str, Any] = {"max_results": 1000, "user.fields": USER_FIELDS}
+            if token:
+                params["pagination_token"] = token
+            pg = _get(xc, f"/users/{o['id']}/following", params)
+            data = pg.get("data") or []
+            budget.add(len(data) * PRICE_USER)
+            for u in data:
+                got += 1
+                if u["id"] in org_ids:
+                    continue
+                if u["id"] in seen:
+                    seen[u["id"]]["_company"] += f", {o['username']}"
+                else:
+                    u["_company"], u["_aff"] = o["username"], ""
+                    seen[u["id"]] = u
+            token = (pg.get("meta") or {}).get("next_token")
+            if not token:
+                break
+        done[o["username"]] = got
+    users = list(seen.values())
+    result: dict[str, Any] = {"people": [], "summary": "no accounts returned"}
+    for i in range(0, len(users), 150):  # keep each classification call well inside the output budget
+        part = _classify(api, settings, users[i:i + 150],
+                         "the following lists of official accounts of companies he tracks (source = which company follows them)")
+        result["people"] += part.get("people", [])
+        result["summary"] = part.get("summary", "")
+    _decorate(conn, result, users)
+    report = {"generated": utcnow(), "strategy": "company following lists", "x_cost_usd": round(budget.spent, 3),
+              "accounts_seen": len(users), "companies_read": done, "companies_skipped": skipped, **result}
+    with tx(conn):
+        kv_set(conn, "people_report", report)
+    real = [p for p in result["people"] if p.get("kind") in ("employee", "former_employee", "founder_exec")]
+    return {"x_cost_usd": report["x_cost_usd"], "accounts_seen": len(users), "people": len(real),
+            "read": done, "skipped": skipped}
+
+
+def _decorate(conn: sqlite3.Connection, result: dict, users: list[dict]) -> None:
+    known = {r[0].lower() for r in conn.execute(
+        "SELECT DISTINCT t.author_username FROM tweets t JOIN bookmarks b ON b.tweet_pk = t.pk "
+        "WHERE t.author_username IS NOT NULL")}
+    by_name = {u["username"].lower(): u for u in users}
+    for p in result.get("people", []):
+        u = by_name.get(str(p.get("username", "")).lstrip("@").lower(), {})
+        p["url"] = f"https://x.com/{u.get('username') or str(p.get('username', '')).lstrip('@')}"
+        p["followers"] = (u.get("public_metrics") or {}).get("followers_count")
+        p["posts"] = (u.get("public_metrics") or {}).get("tweet_count")
+        p["bio"] = (u.get("description") or "")[:200]
+        p["location"] = u.get("location", "")
+        p["affiliation"] = u.get("_aff", "")
+        p["followed_by"] = u.get("_company", "")
+        p["in_bookmarks"] = (u.get("username") or "").lower() in known
+    result.get("people", []).sort(key=lambda p: -p.get("score", 0))
 
 
 def report(conn: sqlite3.Connection) -> dict:
