@@ -114,6 +114,12 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX job_runs_job ON job_runs(job, id);
     """,
+    # 2: short links for the X authorization URL (easy to open from a phone)
+    """
+    ALTER TABLE oauth_state ADD COLUMN short_code TEXT;
+    ALTER TABLE oauth_state ADD COLUMN url TEXT;
+    CREATE UNIQUE INDEX oauth_state_short ON oauth_state(short_code);
+    """,
 ]
 
 

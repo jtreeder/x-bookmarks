@@ -66,12 +66,13 @@ def _simple_job(name: str, fn, hc: str = "", wait: float = 600) -> int:
 
 
 def cmd_x_login(a) -> int:
-    from .xapi import start_auth
+    from .xapi import start_auth_short
 
     s = get_settings()
-    url = start_auth(_conn(), s)
-    print("Open this URL in a browser signed in to X, and approve (valid 15 minutes):\n")
-    print(url)
+    url, short = start_auth_short(_conn(), s)
+    print("Open this link in a browser signed in to X, and approve (valid 15 minutes):\n")
+    print(f"    {short}\n")
+    print(f"(full URL: {url})")
     print(f"\nX will redirect to {s.x_redirect_uri} which completes the connection.")
     return 0
 

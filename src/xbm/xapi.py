@@ -59,17 +59,30 @@ def _basic(settings: Settings) -> str:
 
 # ---- authorization ------------------------------------------------------
 
+SHORT_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # no 0/o, 1/l/i lookalikes
+
+
 def start_auth(conn: sqlite3.Connection, settings: Settings) -> str:
+    """Returns the full authorization URL; see start_auth_short for a short link."""
+    return _start(conn, settings)[0]
+
+
+def start_auth_short(conn: sqlite3.Connection, settings: Settings) -> tuple[str, str]:
+    """(full_url, short_url). The short link redirects to the full URL for 15
+    minutes; 31^10 codes makes guessing it within that window infeasible."""
+    url, code = _start(conn, settings)
+    return url, f"{settings.public_url}/x/go/{code}"
+
+
+def _start(conn: sqlite3.Connection, settings: Settings) -> tuple[str, str]:
     if not settings.x_client_id:
         raise XAuthError("XBM_X_CLIENT_ID is not set")
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     now = int(time.time())
-    with tx(conn):
-        conn.execute("DELETE FROM oauth_state WHERE created_at < ?", (now - STATE_TTL_S,))
-        conn.execute("INSERT INTO oauth_state(state, verifier, created_at) VALUES(?, ?, ?)", (state, verifier, now))
-    return AUTHORIZE_URL + "?" + urlencode(
+    code = "".join(secrets.choice(SHORT_ALPHABET) for _ in range(10))
+    url = AUTHORIZE_URL + "?" + urlencode(
         {
             "response_type": "code",
             "client_id": settings.x_client_id,
@@ -80,6 +93,20 @@ def start_auth(conn: sqlite3.Connection, settings: Settings) -> str:
             "code_challenge_method": "S256",
         }
     )
+    with tx(conn):
+        conn.execute("DELETE FROM oauth_state WHERE created_at < ?", (now - STATE_TTL_S,))
+        conn.execute(
+            "INSERT INTO oauth_state(state, verifier, created_at, short_code, url) VALUES(?, ?, ?, ?, ?)",
+            (state, verifier, now, code, url),
+        )
+    return url, code
+
+
+def resolve_short(conn: sqlite3.Connection, code: str) -> str | None:
+    row = conn.execute(
+        "SELECT url FROM oauth_state WHERE short_code = ? AND created_at >= ?", (code, int(time.time()) - STATE_TTL_S)
+    ).fetchone()
+    return row["url"] if row else None
 
 
 def complete_auth(conn: sqlite3.Connection, settings: Settings, code: str, state: str, *, client: httpx.Client | None = None) -> str:

@@ -129,3 +129,18 @@ def test_cycle_marks_failure_but_runs_other_steps(settings, monkeypatch):
     c = open_db(settings.db_path)
     row = c.execute("SELECT ok, detail FROM job_runs WHERE job='cycle'").fetchone()
     assert row["ok"] == 0 and "x-login" in row["detail"]
+
+
+def test_x_short_link(app_mcp, settings):
+    from xbm import xapi
+
+    c = open_db(settings.db_path)
+    full, short = xapi.start_auth_short(c, settings)
+    code = short.rsplit("/", 1)[1]
+    assert len(code) == 10 and not set(code) & set("0o1li")
+    http = TestClient(app_mcp.http_app(path="/mcp"), follow_redirects=False)
+    r = http.get(f"/x/go/{code}")
+    assert r.status_code == 302 and r.headers["location"] == full
+    assert http.get("/x/go/nonexistent").status_code == 404
+    c.execute("UPDATE oauth_state SET created_at = 0")
+    assert http.get(f"/x/go/{code}").status_code == 404  # expired

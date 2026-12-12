@@ -248,6 +248,21 @@ def create_app():
                      "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"},
         )
 
+    @mcp.custom_route("/x/go/{code}", methods=["GET"])
+    async def x_go(req: Request) -> Response:
+        from starlette.responses import RedirectResponse
+
+        from .xapi import resolve_short
+
+        c = _db()
+        try:
+            url = resolve_short(c, str(req.path_params.get("code", ""))[:32])
+        finally:
+            c.close()
+        if not url:
+            return page("Link expired", "<p>This sign-in link has expired. Run <code>xbm x-login</code> again.</p>", 404)
+        return RedirectResponse(url, status_code=302, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
     @mcp.custom_route("/x/callback", methods=["GET"])
     async def x_callback(req: Request) -> Response:
         q = req.query_params
