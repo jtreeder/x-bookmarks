@@ -53,6 +53,7 @@ fi
 
 log "release $SHA"
 REL=/opt/xbm/releases/$SHA
+install -d -m 0755 /opt/xbm /opt/xbm/releases && chmod 0755 /opt/xbm /opt/xbm/releases
 if [[ ! -f $REL/.ok ]]; then
   rm -rf "$REL"
   mkdir -p "$REL"
