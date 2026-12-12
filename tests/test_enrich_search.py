@@ -229,3 +229,9 @@ def test_repair_leaked_tool_params():
     assert out["summary"] == "Real summary."
     assert out["categories"] == ["Materials & microfabrication", "Science (other)"]
     assert enrich.repair_tool_input({"summary": "clean"}) == {"summary": "clean"}
+
+
+def test_clean_optional():
+    assert enrich._clean_optional('">Empty string: no link provided.') is None
+    assert enrich._clean_optional("None") is None and enrich._clean_optional("") is None
+    assert enrich._clean_optional("A chart of IV curves") == "A chart of IV curves"

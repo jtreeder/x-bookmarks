@@ -212,10 +212,10 @@ def analyze(api: anthropic.Anthropic, settings: Settings, item: Item, http: http
         "categories": cats,
         "tags": sorted({str(t).lower().strip()[:40] for t in out.get("tags", []) if str(t).strip()})[:12],
         "content_type": out.get("content_type") if out.get("content_type") in CONTENT_TYPES else "other",
-        "image_desc": str(out.get("image_description", ""))[:2000] or None,
+        "image_desc": _clean_optional(out.get("image_description"), 2000),
         "link_url": link[0] if link else None,
         "link_title": (link[1] if link else None) or None,
-        "link_summary": str(out.get("link_summary", ""))[:1500] or None,
+        "link_summary": _clean_optional(out.get("link_summary")),
         "model": msg.model,
     }
 
@@ -241,6 +241,15 @@ def repair_tool_input(out: dict[str, Any]) -> dict[str, Any]:
                 out[name] = parsed
         out[key] = head.strip()
     return out
+
+
+def _clean_optional(val: Any, limit: int = 1500) -> str | None:
+    """Empty-ish model answers ('', 'none', 'Empty string: no link provided.',
+    stray '">' from a leaked tag) become NULL instead of junk search text."""
+    s = str(val or "").strip().lstrip('">').strip()
+    if not s or re.match(r"^(empty( string)?|none|n/?a|no (link|image)s?\b)", s, re.IGNORECASE):
+        return None
+    return s[:limit]
 
 
 def _save_ok(conn: sqlite3.Connection, pk: int, r: dict) -> None:
