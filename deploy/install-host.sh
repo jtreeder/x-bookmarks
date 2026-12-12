@@ -7,6 +7,7 @@
 #
 # Overridable: XBM_REPO, XBM_REF, CT_STORAGE, CT_BRIDGE, CT_CORES, CT_MEM_MB, CT_DISK_GB
 set -euo pipefail
+export LC_ALL=C.UTF-8 LANG=C.UTF-8  # host locale vars leak into pct exec; the CT may lack them
 
 XBM_REPO="${XBM_REPO:-https://github.com/jtreeder/x-bookmarks.git}"
 XBM_REF="${XBM_REF:-main}"
@@ -64,7 +65,9 @@ pct exec "$CTID" -- getent hosts deb.debian.org </dev/null >/dev/null || die "CT
 
 # --- weekly vzdump of the whole CT (separate from the app's nightly DB backups)
 if ! pvesh get /cluster/backup --output-format json 2>/dev/null | grep -q '"id":"xbm-weekly"'; then
-  BACKUP_STORAGE="$(pvesm status --content backup | awk 'NR>1 && $3=="active" {print $1; exit}')"
+  # prefer a backup store other than 'local' (same disk as the CT = little protection)
+  BACKUP_STORAGE="$(pvesm status --content backup | awk 'NR>1 && $3=="active" && $1!="local" {print $1; exit}')"
+  [[ -n "$BACKUP_STORAGE" ]] || BACKUP_STORAGE="$(pvesm status --content backup | awk 'NR>1 && $3=="active" {print $1; exit}')"
   if [[ -n "$BACKUP_STORAGE" ]]; then
     log "adding weekly vzdump job for CT $CTID -> $BACKUP_STORAGE (keep 4)"
     pvesh create /cluster/backup --id xbm-weekly --vmid "$CTID" --schedule "sun 04:30" \

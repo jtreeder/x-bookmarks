@@ -9,7 +9,7 @@
 #   /etc/xbm/xbm.env              config + secrets (0640 root:xbm)
 #   /var/lib/xbm                  database, backups, model cache, OAuth state
 set -euo pipefail
-export DEBIAN_FRONTEND=noninteractive
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANG=C.UTF-8
 
 REPO=/opt/xbm/repo
 log() { printf '\033[1;32m[xbm-setup]\033[0m %s\n' "$*"; }
