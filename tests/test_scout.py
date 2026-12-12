@@ -1,3 +1,4 @@
+from xbm.db import kv_get
 import json
 from types import SimpleNamespace
 
@@ -176,3 +177,29 @@ def test_people_following_strategy_budget_and_skip(conn, settings, monkeypatch):
     assert "pagination_token=t" in str(fol.calls[1].request.url)
     assert res["x_cost_usd"] == 0.05  # 2 org lookups + 3 followed accounts
     assert people.report(conn)["people"][0]["followed_by"] == "smallco"
+
+
+@respx.mock
+def test_people_content_skips_followed_and_ranks(conn, settings, monkeypatch):
+    from xbm import people
+
+    _seed_token(conn)
+    for i, (aid, name) in enumerate([("a1", "builder"), ("a2", "followed"), ("a3", "skipme")]):
+        conn.execute("INSERT INTO tweets(id, author_id, author_username, text, source, updated_at) VALUES(?,?,?,?,?,?)",
+                     (f"t{i}", aid, name, "x", "api", "2099"))
+        conn.execute("INSERT INTO bookmarks(tweet_pk, first_seen_at) VALUES((SELECT pk FROM tweets WHERE id=?), '2099')", (f"t{i}",))
+    respx.get(url__regex=r".*/2/users\?ids=.*").respond(200, json={"data": [
+        {"id": "a1", "username": "builder"}, {"id": "a2", "username": "followed", "connection_status": ["following"]}]})
+    tl = respx.get(url__regex=r".*/users/a1/tweets.*").respond(200, json={"data": [{"id": "p1", "text": "my PCB bring-up log"}]})
+    respx.get(url__regex=r".*/users/a2/tweets.*").respond(500)
+
+    def create(**kw):
+        assert "@builder" in kw["messages"][0]["content"] and "@followed" not in kw["messages"][0]["content"]
+        return SimpleNamespace(content=[SimpleNamespace(type="tool_use", input={"voices": [
+            {"username": "builder", "substance_ratio": 0.8, "score": 8, "topics": "pcb", "best_post_id": "p1", "why": "y"}]})])
+
+    monkeypatch.setattr(people.anthropic, "Anthropic", lambda **kw: SimpleNamespace(messages=SimpleNamespace(create=create)))
+    res = people.run_content(conn, settings, budget_usd=1.0, exclude={"@SkipMe"})
+    assert res == {"x_cost_usd": 0.025, "pool": 2, "already_following": 1, "sampled": 1, "voices": 1}
+    assert "exclude=retweets%2Creplies" in str(tl.calls[0].request.url)
+    assert kv_get(conn, "voices_report", {})["voices"][0]["best_post_url"] == "https://x.com/builder/status/p1"

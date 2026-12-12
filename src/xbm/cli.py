@@ -278,13 +278,17 @@ def main(argv: list[str] | None = None) -> int:
     def _people(a):
         from . import people
 
+        if a.strategy == "content":
+            return _simple_job("people", lambda c, s: people.run_content(c, s, budget_usd=a.budget,
+                                                                         exclude=set(a.exclude.split(",")) if a.exclude else None))
         if a.strategy == "following":
             return _simple_job("people", lambda c, s: people.run_following(c, s, budget_usd=a.budget,
                                                                            max_following=a.max_following))
         return _simple_job("people", lambda c, s: people.run(c, s, budget_usd=a.budget, per_company=a.per_company))
 
     sp = sub.add_parser("people", help="find employees of tracked companies on X (budget-capped)")
-    sp.add_argument("--strategy", choices=["following", "search"], default="following")
+    sp.add_argument("--strategy", choices=["content", "following", "search"], default="content")
+    sp.add_argument("--exclude", default="", help="comma-separated handles to leave out")
     sp.add_argument("--max-following", type=int, default=400)
     sp.add_argument("--budget", type=float, default=2.0)
     sp.add_argument("--per-company", type=int, default=15)
