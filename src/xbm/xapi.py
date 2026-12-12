@@ -32,7 +32,7 @@ log = logging.getLogger("xbm.x")
 AUTHORIZE_URL = "https://x.com/i/oauth2/authorize"
 TOKEN_URL = "https://api.x.com/2/oauth2/token"
 API = "https://api.x.com/2"
-SCOPES = "tweet.read users.read bookmark.read like.read list.read offline.access"
+SCOPES = "tweet.read users.read bookmark.read like.read list.read follows.read offline.access"
 STATE_TTL_S = 15 * 60
 REFRESH_MARGIN_S = 10 * 60
 

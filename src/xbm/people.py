@@ -171,7 +171,13 @@ def run_following(conn: sqlite3.Connection, settings: Settings, budget_usd: floa
             params: dict[str, Any] = {"max_results": 1000, "user.fields": USER_FIELDS}
             if token:
                 params["pagination_token"] = token
-            pg = _get(xc, f"/users/{o['id']}/following", params)
+            try:
+                pg = _get(xc, f"/users/{o['id']}/following", params)
+            except XApiError as e:
+                if "HTTP 403" in str(e) or "HTTP 401" in str(e):
+                    raise XApiError("following lists need the follows.read scope: run `xbm x-login` once and "
+                                    "approve, then retry") from e
+                raise
             data = pg.get("data") or []
             budget.add(len(data) * PRICE_USER)
             for u in data:
