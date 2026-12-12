@@ -9,6 +9,7 @@
 #   /etc/xbm/xbm.env              config + secrets (0640 root:xbm)
 #   /var/lib/xbm                  database, backups, model cache, OAuth state
 set -euo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin  # pct exec / lxc-attach give a minimal PATH
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANG=C.UTF-8
 
 REPO=/opt/xbm/repo

@@ -4,6 +4,7 @@
 #  - public URL fails but local is fine       -> repair tailscaled / funnel
 # Logs to the journal under tag xbm-healthwatch:  journalctl -t xbm-healthwatch
 set -uo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin  # pct exec / lxc-attach give a minimal PATH
 STATE=/run/xbm-healthwatch
 mkdir -p "$STATE"
 say() { logger -t xbm-healthwatch "$*"; echo "$*"; }

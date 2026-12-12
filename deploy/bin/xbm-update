@@ -4,6 +4,7 @@
 # Steps: fetch -> build new release venv -> DB backup -> switch symlink ->
 # restart -> health check -> roll back symlink + restore DB if unhealthy.
 set -euo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin  # pct exec / lxc-attach give a minimal PATH
 REPO=/opt/xbm/repo
 REF=${1:-main}
 log() { printf '\033[1;36m[xbm-update]\033[0m %s\n' "$*"; }
