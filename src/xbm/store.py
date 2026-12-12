@@ -11,7 +11,9 @@ from .db import tx, utcnow
 _TWEET_COLS = ["author_id", "author_username", "author_name", "text", "created_at", "lang", "conversation_id", "quoted_id", "quoted_text", "quoted_author"]
 
 
-def upsert_bookmarks(conn: sqlite3.Connection, tweets: list[dict[str, Any]], source: str) -> dict[str, int]:
+def upsert_bookmarks(
+    conn: sqlite3.Connection, tweets: list[dict[str, Any]], source: str, *, stamp_seen: bool = True
+) -> dict[str, int]:
     """Idempotent. New tweets get a pending enrichment row. Existing rows are
     only filled in (never blanked) so a sparse import can't erase a rich one."""
     now = utcnow()
@@ -42,7 +44,10 @@ def upsert_bookmarks(conn: sqlite3.Connection, tweets: list[dict[str, Any]], sou
                     (*vals.values(), urls_json, urls_json, media_json, media_json, raw_json, now, pk),
                 )
                 updated += 1
-            est = d.get("bookmarked_at_est") or (now if source == "api" else None)
+            # The API has no bookmark timestamp. "First seen by an hourly sync" is a
+            # good proxy for new saves, but meaningless for the initial import
+            # (everything would read as "today"), where post date is the better proxy.
+            est = d.get("bookmarked_at_est") or (now if source == "api" and stamp_seen else None)
             conn.execute(
                 "INSERT INTO bookmarks(tweet_pk, first_seen_at, bookmarked_at_est, sort_index) VALUES(?, ?, ?, ?) "
                 "ON CONFLICT(tweet_pk) DO UPDATE SET "

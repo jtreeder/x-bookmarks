@@ -27,7 +27,7 @@ def setup_logging(level: str | None = None) -> None:
         format="%(levelname)s %(name)s: %(message)s",
         stream=sys.stdout,
     )
-    for noisy in ("httpx", "httpcore", "anthropic", "urllib3"):
+    for noisy in ("httpx", "httpx2", "httpcore", "anthropic", "urllib3", "huggingface_hub"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 

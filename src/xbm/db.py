@@ -120,6 +120,16 @@ MIGRATIONS: list[str] = [
     ALTER TABLE oauth_state ADD COLUMN url TEXT;
     CREATE UNIQUE INDEX oauth_state_short ON oauth_state(short_code);
     """,
+    # 3: repair v1.0 initial API imports that stamped every bookmark with the import time
+    #    (rows first seen within 10 min of the very first sync, only if that batch was big)
+    """
+    UPDATE bookmarks SET bookmarked_at_est = NULL
+    WHERE sort_index IS NULL
+      AND bookmarked_at_est = first_seen_at
+      AND first_seen_at <= strftime('%Y-%m-%dT%H:%M:%SZ', (SELECT MIN(first_seen_at) FROM bookmarks), '+10 minutes')
+      AND (SELECT COUNT(*) FROM bookmarks b2 WHERE b2.first_seen_at <=
+           strftime('%Y-%m-%dT%H:%M:%SZ', (SELECT MIN(first_seen_at) FROM bookmarks), '+10 minutes')) > 20;
+    """,
 ]
 
 

@@ -38,6 +38,7 @@ def sync(conn: sqlite3.Connection, settings: Settings, client: XClient | None = 
     if set(probe_ids) <= known_ids(conn, probe_ids):
         return {"new": 0, "requests": xc.requests}
 
+    initial = conn.execute("SELECT COUNT(*) FROM bookmarks").fetchone()[0] == 0
     total_new, token, pages = 0, None, 0
     while pages < MAX_PAGES:
         page = xc.bookmarks_page(max_results=settings.x_page_size, pagination_token=token, full=True)
@@ -45,7 +46,7 @@ def sync(conn: sqlite3.Connection, settings: Settings, client: XClient | None = 
         tweets = from_api_page(page)
         ids = [t["id"] for t in tweets]
         already = known_ids(conn, ids)
-        res = upsert_bookmarks(conn, [t for t in tweets if t["id"] not in already], source="api")
+        res = upsert_bookmarks(conn, [t for t in tweets if t["id"] not in already], source="api", stamp_seen=not initial)
         total_new += res["new"]
         token = (page.get("meta") or {}).get("next_token")
         if already or not token:

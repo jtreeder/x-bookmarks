@@ -146,3 +146,16 @@ def test_sync_pages_until_known(conn, settings):
     assert conn.execute("SELECT COUNT(*) FROM bookmarks").fetchone()[0] == 55  # 54 new + pre-existing 50
     row = conn.execute("SELECT b.bookmarked_at_est FROM bookmarks b JOIN tweets t ON t.pk=b.tweet_pk WHERE t.id='103'").fetchone()
     assert row[0] is not None  # api-sourced bookmarks get first-seen time
+
+
+@respx.mock
+def test_initial_sync_does_not_stamp_today(conn, settings):
+    _seed_token(conn)
+    respx.get(BM).mock(side_effect=[httpx.Response(200, json=_page(["2", "1"])), httpx.Response(200, json=_page(["2", "1"]))])
+    sync.sync(conn, settings)
+    assert conn.execute("SELECT COUNT(*) FROM bookmarks WHERE bookmarked_at_est IS NOT NULL").fetchone()[0] == 0
+    # a later sync stamps genuinely new bookmarks
+    respx.get(BM).mock(side_effect=[httpx.Response(200, json=_page(["3", "2"])), httpx.Response(200, json=_page(["3", "2"]))])
+    sync.sync(conn, settings)
+    row = conn.execute("SELECT b.bookmarked_at_est FROM bookmarks b JOIN tweets t ON t.pk=b.tweet_pk WHERE t.id='3'").fetchone()
+    assert row[0] is not None
