@@ -119,3 +119,33 @@ def test_demo_budget_and_resilience(conn, settings, monkeypatch):
         raise AssertionError("should have refused")
     except demo.XApiError as e:
         assert "budget" in str(e)
+
+
+@respx.mock
+def test_people_search_classifies_and_flags(conn, settings, monkeypatch):
+    from xbm import people
+
+    _seed_token(conn)
+    monkeypatch.setattr(people, "COMPANIES", [("Neuralink", "Neuralink"), ("Synchron", "Synchron")])
+    respx.get(url__regex=r".*/users/search\?.*query=Neuralink.*").respond(200, json={
+        "data": [{"id": "1", "username": "eng1", "name": "E", "description": "Thin films @neuralink",
+                  "affiliation": {"user_ids": ["99"]}},
+                 {"id": "2", "username": "fan", "name": "F", "description": "Neuralink news"}],
+        "includes": {"users": [{"id": "99", "username": "neuralink"}]}})
+    respx.get(url__regex=r".*/users/search\?.*query=Synchron.*").respond(403, json={"title": "Forbidden"})
+    seen = {}
+
+    def create(**kw):
+        seen["body"] = kw["messages"][0]["content"]
+        return SimpleNamespace(content=[SimpleNamespace(type="tool_use", input={"summary": "s", "people": [
+            {"username": "fan", "kind": "fan_or_news", "company": "Neuralink", "role": "", "score": 1, "why": "x"},
+            {"username": "@eng1", "kind": "employee", "company": "Neuralink", "role": "thin films", "score": 9, "why": "y"}]})])
+
+    monkeypatch.setattr(people.anthropic, "Anthropic", lambda **kw: SimpleNamespace(messages=SimpleNamespace(create=create)))
+    res = people.run(conn, settings, budget_usd=1.0, per_company=10)
+    assert res["people"] == 1 and res["accounts_seen"] == 2 and "HTTP 403" in res["errors"]["Synchron"]
+    assert res["x_cost_usd"] == 0.03  # two users plus the org expansion
+    assert "affiliation badge: neuralink" in seen["body"]
+    rep = people.report(conn)
+    assert rep["people"][0]["username"] == "@eng1" and rep["people"][0]["url"] == "https://x.com/eng1"
+    assert people.run(conn, settings, budget_usd=0.05, per_company=10)["errors"]["Neuralink"] == "skipped: budget"

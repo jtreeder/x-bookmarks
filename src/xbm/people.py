@@ -1,0 +1,157 @@
+"""Find X accounts of people who work at companies the owner follows closely.
+
+Uses GET /2/users/search (name, handle and bio match) per company, with the
+`affiliation` expansion so verified-organization badges count as hard
+evidence. Haiku then separates real employees (current or former) from fan,
+news and parody accounts and scores each person for relevance. Accounts that
+already appear among the owner's bookmark authors are flagged.
+
+Budget-capped like the demo: users are billed per returned user, so each
+company's page size is checked against the remaining budget before the call.
+Results go to kv 'people_report'.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from typing import Any
+
+import anthropic
+
+from .config import Settings
+from .db import kv_get, kv_set, tx, utcnow
+from .demo import PRICE_USER, Budget, _get
+from .xapi import XApiError, XClient
+
+log = logging.getLogger("xbm.people")
+
+# (label, search query). Queries are plain names: the endpoint matches name,
+# handle and bio, which is where employees state their employer.
+COMPANIES: list[tuple[str, str]] = [
+    ("Neuralink", "Neuralink"),
+    ("Paradromics", "Paradromics"),
+    ("Synchron", "Synchron"),
+    ("Precision Neuroscience", "Precision Neuroscience"),
+    ("Blackrock Neurotech", "Blackrock Neurotech"),
+    ("Merge Labs", "Merge Labs"),
+    ("Forest Neurotech", "Forest Neurotech"),
+    ("Motif Neurotech", "Motif Neurotech"),
+    ("Axoft", "Axoft"),
+    ("Echo Neurotechnologies", "Echo Neurotechnologies"),
+    ("Physical Intelligence", "Physical Intelligence"),
+    ("Astera", "Astera Institute"),
+]
+
+USER_FIELDS = "description,public_metrics,location,url,verified_type,created_at,affiliation"
+
+PEOPLE_TOOL = {
+    "name": "record_people",
+    "description": "Classify each account and score the real people.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "people": {"type": "array", "items": {"type": "object", "properties": {
+                "username": {"type": "string"},
+                "kind": {"type": "string", "enum": ["employee", "former_employee", "founder_exec", "company_account",
+                                                    "fan_or_news", "unrelated"]},
+                "company": {"type": "string"},
+                "role": {"type": "string", "description": "role/team from the bio, '' if unknown"},
+                "score": {"type": "integer", "minimum": 0, "maximum": 10,
+                          "description": "worth following for him: technical depth, overlap with implants/microfab/"
+                                         "reliability/hardware, posts substance, Bay Area"},
+                "why": {"type": "string", "description": "one short clause"}},
+                "required": ["username", "kind", "company", "role", "score", "why"]}},
+            "summary": {"type": "string", "description": "2 sentences, honest: did this find people worth following"},
+        },
+        "required": ["people", "summary"],
+    },
+}
+
+
+def _users(page: dict) -> tuple[list[dict], dict[str, dict]]:
+    inc = {u["id"]: u for u in (page.get("includes") or {}).get("users", [])}
+    return page.get("data") or [], inc
+
+
+def _affiliation(u: dict, inc: dict[str, dict]) -> str:
+    a = u.get("affiliation")
+    if not isinstance(a, dict):
+        return ""
+    uid = a.get("user_id") or (a.get("user_ids") or [None])[0]
+    org = inc.get(str(uid)) if uid else None
+    return (org or {}).get("username") or a.get("description") or ""
+
+
+def _classify(api: anthropic.Anthropic, settings: Settings, users: list[dict]) -> dict:
+    body = "\n".join(
+        f"@{u['username']} | {u.get('name', '')} | company searched: {u['_company']} | "
+        f"affiliation badge: {u.get('_aff') or 'none'} | followers {u.get('public_metrics', {}).get('followers_count', 0)} | "
+        f"posts {u.get('public_metrics', {}).get('tweet_count', 0)} | loc {u.get('location', '')} | bio: "
+        f"{(u.get('description') or '').replace(chr(10), ' ')[:300]}"
+        for u in users
+    )
+    msg = api.messages.create(
+        model=settings.enrich_model, max_tokens=8000,
+        system=(f"{settings.owner_context} He lives in Oakland. These accounts came from an X people search for "
+                "companies he tracks. Decide who actually works or worked there (bio or affiliation badge must say so; "
+                "do not guess from interest alone) and score whether he should follow them. Fan, news, parody and "
+                "investor-hype accounts are fan_or_news. Classify every account. Call record_people."),
+        tools=[PEOPLE_TOOL], tool_choice={"type": "tool", "name": "record_people"},
+        messages=[{"role": "user", "content": body}],
+    )
+    block = next((b for b in msg.content if getattr(b, "type", "") == "tool_use"), None)
+    return dict(block.input) if block else {"people": [], "summary": "model returned nothing"}
+
+
+def run(conn: sqlite3.Connection, settings: Settings, budget_usd: float = 2.0, per_company: int = 15) -> dict:
+    xc = XClient(conn, settings)
+    api = anthropic.Anthropic(api_key=settings.anthropic_api_key.get_secret_value(), max_retries=4, timeout=180)
+    budget = Budget(budget_usd)
+    seen: dict[str, dict] = {}
+    errors: dict[str, str] = {}
+    for label, q in COMPANIES:
+        if not budget.can(per_company * PRICE_USER):
+            errors[label] = "skipped: budget"
+            continue
+        try:
+            page = _get(xc, "/users/search", {"query": q, "max_results": per_company,
+                                             "user.fields": USER_FIELDS, "expansions": "affiliation"})
+        except XApiError as e:
+            errors[label] = str(e)[:200]
+            log.warning("people search %s: %s", label, e)
+            if "HTTP 403" in str(e) or "HTTP 401" in str(e):
+                break  # endpoint not available on this plan; don't burn retries on the rest
+            continue
+        data, inc = _users(page)
+        budget.add((len(data) + len(inc)) * PRICE_USER)
+        for u in data:
+            if u["id"] not in seen:
+                u["_company"], u["_aff"] = label, _affiliation(u, inc)
+                seen[u["id"]] = u
+    users = list(seen.values())
+    known = {r[0].lower() for r in conn.execute("SELECT DISTINCT t.author_username FROM tweets t JOIN bookmarks b ON b.tweet_pk = t.pk "
+                                     "WHERE t.author_username IS NOT NULL")}
+    result: dict[str, Any] = {"people": [], "summary": "no accounts returned"}
+    if users:
+        result = _classify(api, settings, users)
+    by_name = {u["username"].lower(): u for u in users}
+    for p in result.get("people", []):
+        u = by_name.get(str(p.get("username", "")).lstrip("@").lower(), {})
+        p["url"] = f"https://x.com/{u.get('username') or p.get('username')}"
+        p["followers"] = (u.get("public_metrics") or {}).get("followers_count")
+        p["bio"] = (u.get("description") or "")[:200]
+        p["location"] = u.get("location", "")
+        p["affiliation"] = u.get("_aff", "")
+        p["in_bookmarks"] = (u.get("username") or "").lower() in known
+    result["people"].sort(key=lambda p: -p.get("score", 0))
+    report = {"generated": utcnow(), "x_cost_usd": round(budget.spent, 3), "accounts_seen": len(users),
+              "errors": errors, **result}
+    with tx(conn):
+        kv_set(conn, "people_report", report)
+    real = [p for p in result.get("people", []) if p.get("kind") in ("employee", "former_employee", "founder_exec")]
+    return {"x_cost_usd": report["x_cost_usd"], "accounts_seen": len(users), "people": len(real), "errors": errors}
+
+
+def report(conn: sqlite3.Connection) -> dict:
+    return kv_get(conn, "people_report", {"error": "no people search has been run"})

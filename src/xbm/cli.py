@@ -275,6 +275,16 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--budget", type=float, default=5.0)
     sp.set_defaults(fn=_demo)
 
+    def _people(a):
+        from . import people
+
+        return _simple_job("people", lambda c, s: people.run(c, s, budget_usd=a.budget, per_company=a.per_company))
+
+    sp = sub.add_parser("people", help="find employees of tracked companies on X (budget-capped)")
+    sp.add_argument("--budget", type=float, default=2.0)
+    sp.add_argument("--per-company", type=int, default=15)
+    sp.set_defaults(fn=_people)
+
     sp = sub.add_parser("status", help="health summary (exit 2 if unhealthy)")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(fn=cmd_status)
