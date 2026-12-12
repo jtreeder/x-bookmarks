@@ -205,7 +205,7 @@ def analyze(api: anthropic.Anthropic, settings: Settings, item: Item, http: http
     block = next((b for b in msg.content if getattr(b, "type", "") == "tool_use"), None)
     if block is None:
         raise ValueError("model returned no tool call")
-    out = dict(block.input)
+    out = repair_tool_input(dict(block.input))
     cats = [c for c in out.get("categories", []) if c in settings.categories()] or ["Other"]
     return {
         "summary": str(out.get("summary", ""))[:1000],
@@ -218,6 +218,29 @@ def analyze(api: anthropic.Anthropic, settings: Settings, item: Item, http: http
         "link_summary": str(out.get("link_summary", ""))[:1500] or None,
         "model": msg.model,
     }
+
+
+_LEAK = re.compile(r"</(\w+)>\s*<parameter name=\"(\w+)\">(.*?)(?=</parameter>|<parameter name=|$)", re.DOTALL)
+
+
+def repair_tool_input(out: dict[str, Any]) -> dict[str, Any]:
+    """The model occasionally serialises later tool arguments *inside* a string
+    field ("summary...</summary>\n<parameter name="categories">[...]").
+    Recover those values and cut the leak out of the string."""
+    for key, val in list(out.items()):
+        if not isinstance(val, str) or "<parameter name=" not in val:
+            continue
+        head = re.split(r"</\w+>\s*<parameter name=", val, maxsplit=1)[0]
+        for _, name, raw in _LEAK.findall(val):
+            raw = raw.strip()
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                parsed = raw
+            if name not in out or name == key or not out.get(name) or out.get(name) == ["Other"]:
+                out[name] = parsed
+        out[key] = head.strip()
+    return out
 
 
 def _save_ok(conn: sqlite3.Connection, pk: int, r: dict) -> None:

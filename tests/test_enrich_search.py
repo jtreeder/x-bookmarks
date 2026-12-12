@@ -220,3 +220,12 @@ def test_real_sdk_roundtrip(settings):
         out = enrich.analyze(api, settings, item, http)
     assert out["categories"] == ["AI & ML"] and out["tags"] == ["agents"] and out["content_type"] == "tool_or_repo"
     assert sent[1]["tool_choice"] == {"type": "tool", "name": "record_bookmark"} and sent[1]["model"] == settings.enrich_model
+
+
+def test_repair_leaked_tool_params():
+    bad = {"summary": 'Real summary.</summary>\n<parameter name="categories">["Materials & microfabrication", "Science (other)"]',
+           "categories": [], "tags": ["a"], "content_type": "paper"}
+    out = enrich.repair_tool_input(bad)
+    assert out["summary"] == "Real summary."
+    assert out["categories"] == ["Materials & microfabrication", "Science (other)"]
+    assert enrich.repair_tool_input({"summary": "clean"}) == {"summary": "clean"}
