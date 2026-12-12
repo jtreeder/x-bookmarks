@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Run the xbm CLI as the service user with the service's environment, so a
+# manual command behaves exactly like the timer-driven one.
+set -euo pipefail
+if [[ ! -r /etc/xbm/xbm.env && $EUID -ne 0 ]]; then exec sudo "$0" "$@"; fi
+set -a; . /etc/xbm/xbm.env; set +a
+export FASTMCP_HOME=/var/lib/xbm/fastmcp HF_HOME=/var/lib/xbm/models
+BIN=/opt/xbm/current/venv/bin/xbm
+run() { if [[ $(id -un) == xbm ]]; then "$BIN" "$@"; else runuser -u xbm -- "$BIN" "$@"; fi; }
+# `xbm import FILE`: read the file as the calling user (e.g. root) and stream it,
+# so files in /root or elsewhere don't need to be readable by the service user.
+if [[ ${1:-} == import && -n ${2:-} && ${2} != - ]]; then
+  run import - <"$2"
+  exit $?
+fi
+run "$@"

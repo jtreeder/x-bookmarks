@@ -1,0 +1,33 @@
+[Unit]
+Description=xbm hourly cycle: sync X bookmarks, enrich, embed
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=xbm
+Group=xbm
+EnvironmentFile=/etc/xbm/xbm.env
+Environment=FASTMCP_HOME=/var/lib/xbm/fastmcp HF_HOME=/var/lib/xbm/models PYTHONUNBUFFERED=1
+WorkingDirectory=/var/lib/xbm
+ExecStart=/opt/xbm/current/venv/bin/xbm cycle --wait 120
+TimeoutStartSec=50min
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+MemoryMax=1500M
+UMask=0027
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/xbm
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+SystemCallArchitectures=native

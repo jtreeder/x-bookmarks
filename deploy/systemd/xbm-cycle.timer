@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the xbm cycle hourly
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=10min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

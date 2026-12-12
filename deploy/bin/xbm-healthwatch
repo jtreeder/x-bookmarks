@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Self-healing probe, every 5 minutes (xbm-healthwatch.timer).
+#  - local /healthz fails twice in a row      -> restart xbm-server
+#  - public URL fails but local is fine       -> repair tailscaled / funnel
+# Logs to the journal under tag xbm-healthwatch:  journalctl -t xbm-healthwatch
+set -uo pipefail
+STATE=/run/xbm-healthwatch
+mkdir -p "$STATE"
+say() { logger -t xbm-healthwatch "$*"; echo "$*"; }
+
+if [[ ${1:-} == --apply-compat ]]; then
+  # Fallback for containers where systemd namespacing is unavailable (226/NAMESPACE).
+  for u in xbm-server xbm-cycle xbm-backup xbm-mirror; do
+    mkdir -p "/etc/systemd/system/$u.service.d"
+    cat >"/etc/systemd/system/$u.service.d/compat.conf" <<'EOF'
+[Service]
+ProtectSystem=
+ProtectHome=
+PrivateTmp=
+PrivateDevices=
+ProtectKernelTunables=
+ProtectKernelModules=
+ProtectControlGroups=
+RestrictNamespaces=
+ReadWritePaths=
+EOF
+  done
+  systemctl daemon-reload
+  exit 0
+fi
+
+PUBLIC=$(. /etc/xbm/xbm.env 2>/dev/null; echo "${XBM_PUBLIC_URL:-}")
+
+if curl -fsS --max-time 10 http://127.0.0.1:8765/healthz >/dev/null 2>&1; then
+  rm -f "$STATE/local_fail"
+else
+  if [[ -f $STATE/local_fail ]]; then
+    say "local healthz failed twice; restarting xbm-server"
+    systemctl restart xbm-server
+    rm -f "$STATE/local_fail"
+  else
+    touch "$STATE/local_fail"
+  fi
+  exit 0  # don't diagnose the tunnel while the app itself is down
+fi
+
+[[ $PUBLIC == https://* ]] || exit 0
+if curl -fsS --max-time 15 "$PUBLIC/healthz" >/dev/null 2>&1; then
+  rm -f "$STATE/public_fail"
+  exit 0
+fi
+# Our own public hostname may not hairpin from inside the tailnet on some
+# setups; only act after two consecutive failures.
+if [[ ! -f $STATE/public_fail ]]; then touch "$STATE/public_fail"; exit 0; fi
+rm -f "$STATE/public_fail"
+bs=$(tailscale status --json 2>/dev/null | jq -r '.BackendState // "down"')
+if [[ $bs != Running ]]; then
+  say "tailscale backend '$bs'; restarting tailscaled"
+  systemctl restart tailscaled; sleep 10
+fi
+if ! tailscale funnel status 2>/dev/null | grep -q 8765; then
+  say "funnel config missing; re-applying"
+  tailscale funnel --bg --yes 8765 >/dev/null 2>&1 || tailscale funnel --bg 8765 >/dev/null 2>&1
+fi

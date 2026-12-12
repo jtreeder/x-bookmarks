@@ -1,0 +1,38 @@
+[Unit]
+Description=xbm MCP server (X bookmarks)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+# never stop retrying (RestartSec spaces attempts out)
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=xbm
+Group=xbm
+EnvironmentFile=/etc/xbm/xbm.env
+Environment=FASTMCP_HOME=/var/lib/xbm/fastmcp HF_HOME=/var/lib/xbm/models PYTHONUNBUFFERED=1
+WorkingDirectory=/var/lib/xbm
+ExecStart=/opt/xbm/current/venv/bin/xbm-server
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+MemoryMax=1200M
+UMask=0027
+# sandboxing (a compat drop-in relaxes this if the container can't namespace)
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/xbm
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

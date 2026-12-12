@@ -1,0 +1,7 @@
+[Unit]
+Description=xbm self-healing health probe
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/xbm-healthwatch
+TimeoutStartSec=2min

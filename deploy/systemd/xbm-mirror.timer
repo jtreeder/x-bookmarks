@@ -1,0 +1,11 @@
+[Unit]
+Description=Nightly xbm Sheets mirror
+
+[Timer]
+OnCalendar=*-*-* 03:50:00
+Persistent=true
+RandomizedDelaySec=10min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
