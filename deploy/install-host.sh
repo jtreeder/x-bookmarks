@@ -15,7 +15,7 @@ CT_HOSTNAME="xbm"
 CT_STORAGE="${CT_STORAGE:-local-lvm}"
 CT_BRIDGE="${CT_BRIDGE:-vmbr0}"
 CT_CORES="${CT_CORES:-2}"
-CT_MEM_MB="${CT_MEM_MB:-2048}"
+CT_MEM_MB="${CT_MEM_MB:-3072}"
 CT_DISK_GB="${CT_DISK_GB:-8}"
 
 log() { printf '\033[1;36m[xbm-host]\033[0m %s\n' "$*"; }

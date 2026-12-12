@@ -27,7 +27,10 @@ bash "$REPO/deploy/setup-ct.sh"
 
 ok=0
 for _ in $(seq 1 60); do curl -fsS --max-time 3 http://127.0.0.1:8765/healthz >/dev/null 2>&1 && { ok=1; break; }; sleep 2; done
-if [[ $ok == 1 ]] && xbm status --json >/dev/null 2>&1; then
+# `xbm status` exits 2 for "needs attention" (e.g. embeddings still pending); only
+# a crash (any other code) means the new release is broken.
+rc=0; xbm status --json >/dev/null 2>&1 || rc=$?
+if [[ $ok == 1 && $rc -le 2 ]]; then
   systemctl start xbm-cycle.timer
   log "updated $(basename "$OLD") -> $NEW_SHA"
   exit 0

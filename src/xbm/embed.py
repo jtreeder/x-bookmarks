@@ -45,7 +45,9 @@ class Embedder:
             return inst
 
     def docs(self, texts: list[str]) -> list[list[float]]:
-        return [v.tolist() for v in self.model.embed(texts, batch_size=32)]
+        # small batches bound ONNX activation memory (512-token docs x batch); the
+        # 2-3 GB container also hosts the server's own copy of the model
+        return [v.tolist() for v in self.model.embed(texts, batch_size=4)]
 
     def query(self, text: str) -> list[float]:
         return next(iter(self.model.embed([self.settings.embed_query_prefix + text]))).tolist()
@@ -81,7 +83,7 @@ def doc_text(r: sqlite3.Row) -> str:
     return "\n".join(p for p in parts if p)[:3000]
 
 
-def run(conn: sqlite3.Connection, settings: Settings, *, embedder: Embedder | None = None, batch: int = 64) -> dict:
+def run(conn: sqlite3.Connection, settings: Settings, *, embedder: Embedder | None = None, batch: int = 16) -> dict:
     emb = embedder or Embedder.get(settings)
     ensure_vec_table(conn, settings, emb.dim)
     rows = conn.execute(

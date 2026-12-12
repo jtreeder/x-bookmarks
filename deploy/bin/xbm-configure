@@ -26,6 +26,8 @@ ask() {  # ask KEY "Prompt" [secret]
     prompt="$prompt [$shown, Enter to keep]"
   fi
   if [[ -n $secret ]]; then read -r -s -p "$prompt: " val; echo; else read -r -p "$prompt: " val; fi
+  # pasted values often carry a trailing space/CR or bracketed-paste markers
+  val=$(printf '%s' "$val" | sed -e 's/\x1b\[20[01]~//g' | tr -d '\r\n\t' | sed -e 's/^ *//' -e 's/ *$//')
   [[ -n $val ]] && set_env "$key" "$val"
   return 0
 }
