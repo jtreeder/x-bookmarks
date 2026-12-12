@@ -28,7 +28,8 @@ CTID="$(pct list | awk -v h="$CT_HOSTNAME" 'NR>1 && $NF==h {print $1; exit}')"
 if [[ -z "$CTID" ]]; then
   log "updating template index"
   pveam update >/dev/null
-  TEMPLATE="$(pveam available --section system | awk '/debian-13-standard/ {print $2}' | sort -V | tail -1)"
+  ARCH="$(dpkg --print-architecture)"  # amd64 on x86 hosts; never pick another arch's template
+  TEMPLATE="$(pveam available --section system | awk -v a="_${ARCH}.tar" '/debian-13-standard/ && index($2, a) {print $2}' | sort -V | tail -1)"
   [[ -n "$TEMPLATE" ]] || die "no debian-13-standard template available"
   if ! pveam list local | grep -q "$TEMPLATE"; then
     log "downloading $TEMPLATE"
