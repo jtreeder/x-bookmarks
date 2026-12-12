@@ -94,3 +94,28 @@ def test_feed_route_requires_key(settings, monkeypatch):
     assert http.get("/scout/feed", params={"key": "wrong"}).status_code == 404
     r = http.get("/scout/feed", params={"key": key})
     assert r.status_code == 200 and set(json.loads(r.text)) >= {"events", "people_groups_opportunities"}
+
+
+@respx.mock
+def test_demo_budget_and_resilience(conn, settings, monkeypatch):
+    from xbm import demo
+
+    _seed_token(conn)
+    respx.get(url__regex=r".*/liked_tweets.*").respond(200, json={"data": [{"id": "9", "text": "a tool", "author_id": "u"}],
+                                                                    "includes": {"users": [{"id": "u", "username": "x"}]}, "meta": {}})
+    respx.get(url__regex=r".*/users/.*/tweets.*").respond(200, json={"data": []})
+    respx.get(SEARCH).respond(403, json={"title": "Forbidden"})
+    monkeypatch.setattr(demo, "_pick", lambda api, s, goal, posts: {"picks": [], "signal_ratio": 0.5, "verdict": "ok"})
+    monkeypatch.setattr(demo.anthropic, "Anthropic", lambda **k: None)
+    out = demo.run(conn, settings, budget_usd=0.5)
+    assert out["cases"]["likes"][0] == "ok" and out["cases"]["competitors"][0] == "error"  # one failure doesn't sink the rest
+    assert out["x_cost_total_usd"] <= 0.5
+    rep = demo.report(conn)
+    assert rep["cases"]["likes"]["fetched"] == 1
+    # budget guard refuses a search that would exceed the cap
+    b = demo.Budget(0.1)
+    try:
+        demo._search(None, b, "q", 50)
+        raise AssertionError("should have refused")
+    except demo.XApiError as e:
+        assert "budget" in str(e)

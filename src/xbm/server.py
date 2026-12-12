@@ -241,6 +241,18 @@ def create_app():
         finally:
             c.close()
 
+    @mcp.tool(annotations=ro)
+    def demo_report() -> dict:
+        """Results of the last X API use-case demo (likes index, account follow, BCI competitor
+        feed, lab-equipment leads, demand signals): picks, signal ratio, honest verdict, X cost."""
+        from . import demo
+
+        c = _db()
+        try:
+            return demo.report(c)
+        finally:
+            c.close()
+
     # ---- public routes ---------------------------------------------------
 
     @mcp.custom_route("/healthz", methods=["GET"])

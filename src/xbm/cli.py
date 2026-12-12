@@ -266,6 +266,15 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--days", type=int, default=7)
     sp.set_defaults(fn=_scout_feed)
 
+    def _demo(a):
+        from . import demo
+
+        return _simple_job("demo", lambda c, s: demo.run(c, s, budget_usd=a.budget))
+
+    sp = sub.add_parser("demo", help="one-off budget-capped demo of five X API use cases")
+    sp.add_argument("--budget", type=float, default=5.0)
+    sp.set_defaults(fn=_demo)
+
     sp = sub.add_parser("status", help="health summary (exit 2 if unhealthy)")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(fn=cmd_status)
