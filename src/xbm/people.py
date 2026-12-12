@@ -43,7 +43,7 @@ COMPANIES: list[tuple[str, str]] = [
     ("Astera", "Astera Institute"),
 ]
 
-USER_FIELDS = "description,public_metrics,location,url,verified_type,created_at,affiliation"
+USER_FIELDS = "description,public_metrics,location,url,verified_type,created_at,affiliation,connection_status"
 
 PEOPLE_TOOL = {
     "name": "record_people",
@@ -225,7 +225,10 @@ def _decorate(conn: sqlite3.Connection, result: dict, users: list[dict]) -> None
         p["affiliation"] = u.get("_aff", "")
         p["followed_by"] = u.get("_company", "")
         p["in_bookmarks"] = (u.get("username") or "").lower() in known
-    result.get("people", []).sort(key=lambda p: -p.get("score", 0))
+        cs = u.get("connection_status") or []
+        p["you_follow"], p["follows_you"] = "following" in cs, "followed_by" in cs
+    # people you don't follow yet first; within that, by score
+    result.get("people", []).sort(key=lambda p: (p.get("you_follow", False), -p.get("score", 0)))
 
 
 def report(conn: sqlite3.Connection) -> dict:
