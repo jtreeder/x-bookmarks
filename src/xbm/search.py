@@ -26,6 +26,7 @@ class Filters:
     content_type: str | None = None
     has_media: bool | None = None
     tag: str | None = None
+    source: str | None = None  # 'bookmark' | 'like'
 
 
 def fts_query(q: str) -> str | None:
@@ -56,14 +57,17 @@ def _filter_sql(f: Filters) -> tuple[str, list[Any]]:
         where.append("(lower(t.author_username) = lower(?) OR lower(t.author_name) LIKE lower(?) OR lower(t.quoted_author) = lower(?))")
         args += [a, f"%{a}%", a]
     if f.since:
-        where.append("COALESCE(b.bookmarked_at_est, t.created_at) >= ?")
+        where.append("COALESCE(b.saved_at, t.created_at) >= ?")
         args.append(f.since)
     if f.until:
-        where.append("COALESCE(b.bookmarked_at_est, t.created_at) <= ?")
+        where.append("COALESCE(b.saved_at, t.created_at) <= ?")
         args.append(f.until if "T" in f.until else f.until + "T23:59:59Z")
     if f.content_type:
         where.append("e.content_type = ?")
         args.append(f.content_type)
+    if f.source in ("bookmark", "like"):
+        where.append("instr(b.kinds, ?) > 0")
+        args.append(f.source)
     if f.has_media is not None:
         where.append("t.media_json != '[]'" if f.has_media else "t.media_json = '[]'")
     return (" AND ".join(where) or "1"), args
@@ -71,10 +75,10 @@ def _filter_sql(f: Filters) -> tuple[str, list[Any]]:
 
 BASE = """
 SELECT t.pk, t.id, t.author_username, t.author_name, t.text, t.created_at, t.quoted_text, t.quoted_author,
-       t.urls_json, t.media_json, b.bookmarked_at_est, e.status AS enrich_status, e.summary, e.categories_json,
+       t.urls_json, t.media_json, b.saved_at, b.kinds, e.status AS enrich_status, e.summary, e.categories_json,
        e.tags_json, e.content_type, e.image_desc, e.link_url, e.link_title, e.link_summary,
        (SELECT json_group_array(tag) FROM user_tags u WHERE u.tweet_pk = t.pk) AS user_tags
-FROM tweets t JOIN bookmarks b ON b.tweet_pk = t.pk LEFT JOIN enrichment e ON e.tweet_pk = t.pk
+FROM tweets t JOIN saved b ON b.tweet_pk = t.pk LEFT JOIN enrichment e ON e.tweet_pk = t.pk
 """
 
 
@@ -88,7 +92,8 @@ def _fmt(r: sqlite3.Row, *, full: bool = False, score: float | None = None, why:
         "author": f"@{r['author_username']}" if r["author_username"] else None,
         "author_name": r["author_name"],
         "posted": r["created_at"],
-        "bookmarked": r["bookmarked_at_est"],
+        "saved": r["saved_at"],
+        "saved_as": sorted(set((r["kinds"] or "").split(",")) - {""}),
         "text": text if full else (text[:400] + ("…" if len(text) > 400 else "")),
         "summary": r["summary"],
         "categories": json.loads(r["categories_json"] or "[]"),
@@ -120,13 +125,13 @@ def search(conn: sqlite3.Connection, query: str, filters: Filters | None = None,
     query = (query or "").strip()
     if not query:
         rows = conn.execute(
-            BASE + f" WHERE {fsql} ORDER BY COALESCE(b.bookmarked_at_est, t.created_at) DESC LIMIT ?", (*fargs, limit)
+            BASE + f" WHERE {fsql} ORDER BY COALESCE(b.saved_at, t.created_at) DESC LIMIT ?", (*fargs, limit)
         ).fetchall()
         return [_fmt(r) for r in rows]
 
     ranks: dict[int, float] = {}
     why: dict[int, list[str]] = {}
-    joins = "JOIN tweets t ON t.pk = c.rowid JOIN bookmarks b ON b.tweet_pk = t.pk LEFT JOIN enrichment e ON e.tweet_pk = t.pk"
+    joins = "JOIN tweets t ON t.pk = c.rowid JOIN saved b ON b.tweet_pk = t.pk LEFT JOIN enrichment e ON e.tweet_pk = t.pk"
     fq = fts_query(query)
     if fq:
         try:

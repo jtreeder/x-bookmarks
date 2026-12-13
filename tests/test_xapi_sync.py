@@ -159,3 +159,43 @@ def test_initial_sync_does_not_stamp_today(conn, settings):
     sync.sync(conn, settings)
     row = conn.execute("SELECT b.bookmarked_at_est FROM bookmarks b JOIN tweets t ON t.pk=b.tweet_pk WHERE t.id='3'").fetchone()
     assert row[0] is not None
+
+
+LK = "https://api.x.com/2/users/U1/liked_tweets"
+
+
+@respx.mock
+def test_likes_initial_import_capped_then_backfill_resumes(conn, settings):
+    from xbm import search
+    from xbm.db import kv_get
+
+    _seed_token(conn)
+    upsert_bookmarks(conn, [{"id": "7", "text": "parylene both saved and liked", "author_username": "m"}], source="backfill")
+    route = respx.get(LK).mock(side_effect=[
+        httpx.Response(200, json=_page(["9", "8", "7", "6", "5"])),            # probe
+        httpx.Response(200, json=_page(["9", "8", "7", "6", "5"], "c1")),      # page 1 (cap = 1 page)
+    ])
+    res = sync.sync(conn, settings, kind="like")
+    assert res == {"new": 5, "pages": 1, "requests": 2} and route.call_count == 2
+    assert kv_get(conn, "likes_backfill_token") == "c1"
+    assert conn.execute("SELECT COUNT(*) FROM likes WHERE liked_at_est IS NULL").fetchone()[0] == 5  # initial: not "today"
+    assert conn.execute("SELECT COUNT(*) FROM bookmarks").fetchone()[0] == 1  # likes never become bookmarks
+    # search covers both, and can be narrowed
+    both = search.search(conn, "t7", limit=5)
+    assert both[0]["saved_as"] == ["bookmark", "like"]
+    assert len(search.search(conn, "", search.Filters(source="like"), limit=50)) == 5
+    assert len(search.search(conn, "", search.Filters(source="bookmark"), limit=50)) == 1
+    # backfill resumes from the stored cursor and clears it at the end
+    bf = respx.get(LK).mock(side_effect=[httpx.Response(200, json=_page(["4", "3"]))])
+    out = sync.backfill_likes(conn, settings, pages=3)
+    assert out["new"] == 2 and out["exhausted"] and "pagination_token=c1" in str(bf.calls.last.request.url)
+    assert kv_get(conn, "likes_backfill_token") is None
+
+
+@respx.mock
+def test_likes_probe_respects_min_page_size(conn, settings):
+    _seed_token(conn)
+    settings.x_probe_size = 2
+    route = respx.get(LK).respond(200, json={"meta": {"result_count": 0}})
+    assert sync.sync(conn, settings, kind="like")["new"] == 0
+    assert "max_results=5" in str(route.calls.last.request.url)

@@ -112,9 +112,9 @@ def _db():
     return connect(get_settings().db_path)
 
 
-INSTRUCTIONS = """The user's saved X/Twitter bookmarks (full history, enriched with
-summaries, categories, image descriptions and linked-page summaries).
-Use search_bookmarks whenever the user half-remembers something they saw or saved on X/Twitter
+INSTRUCTIONS = """The user's saved X/Twitter bookmarks and liked posts (enriched with
+summaries, categories, image descriptions and linked-page summaries; synced hourly).
+Use search_bookmarks whenever the user half-remembers something they saw, liked or saved on X/Twitter
 ("that thread about...", "the chart of...", "a repo someone posted..."). Describe the
 thing in natural language in `query`; add filters only when given (an author, a time window
 like 'last month' -> since=YYYY-MM-DD). Try 2-3 phrasings before concluding it isn't there.
@@ -148,14 +148,17 @@ def create_app():
             Field(description="Kind of content"),
         ] = None,
         has_images: Annotated[bool | None, Field(description="Only posts with (true) / without (false) images")] = None,
+        source: Annotated[Literal["bookmark", "like"] | None,
+                          Field(description="Only bookmarks or only likes; omit to search both")] = None,
         limit: Annotated[int, Field(ge=1, le=50)] = 10,
     ) -> dict:
-        """Hybrid keyword + semantic search over all of the user's X bookmarks. Results are
-        ranked; each has the x.com url, author, summary, categories and any linked page."""
+        """Hybrid keyword + semantic search over the user's X bookmarks and likes. Results are
+        ranked; each has the x.com url, author, summary, categories, any linked page, and
+        saved_as (bookmark and/or like)."""
         c = _db()
         try:
             f = search.Filters(category=category, author=author, since=since, until=until,
-                               content_type=content_type, has_media=has_images, tag=tag)
+                               content_type=content_type, has_media=has_images, tag=tag, source=source)
             res = search.search(c, query, f, limit=limit, embedder=_LockedEmbedder() if _embedder else None)
             return {"count": len(res), "semantic": _embedder is not None, "results": res}
         finally:
@@ -167,7 +170,7 @@ def create_app():
         linked-page summary, all links."""
         c = _db()
         try:
-            return search.get(c, tweet) or {"error": "not found among bookmarks"}
+            return search.get(c, tweet) or {"error": "not found among bookmarks or likes"}
         finally:
             c.close()
 
@@ -175,11 +178,12 @@ def create_app():
     def recent_bookmarks(
         limit: Annotated[int, Field(ge=1, le=50)] = 15,
         category: str | None = None,
+        source: Literal["bookmark", "like"] | None = None,
     ) -> dict:
-        """Most recently bookmarked posts, newest first (optionally one category)."""
+        """Most recently bookmarked or liked posts, newest first (optionally one category or source)."""
         c = _db()
         try:
-            return {"results": search.search(c, "", search.Filters(category=category), limit=limit)}
+            return {"results": search.search(c, "", search.Filters(category=category, source=source), limit=limit)}
         finally:
             c.close()
 

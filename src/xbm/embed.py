@@ -90,7 +90,7 @@ def run(conn: sqlite3.Connection, settings: Settings, *, embedder: Embedder | No
         """SELECT t.pk, t.author_username, t.author_name, t.text, t.quoted_text, t.quoted_author,
                   e.summary, e.categories_json, e.tags_json, e.image_desc, e.link_title, e.link_summary,
                   m.text_hash
-           FROM tweets t JOIN bookmarks b ON b.tweet_pk = t.pk
+           FROM tweets t JOIN saved b ON b.tweet_pk = t.pk
            LEFT JOIN enrichment e ON e.tweet_pk = t.pk
            LEFT JOIN embed_meta m ON m.tweet_pk = t.pk"""
     ).fetchall()
@@ -113,5 +113,5 @@ def run(conn: sqlite3.Connection, settings: Settings, *, embedder: Embedder | No
                     (pk, settings.embed_model, h),
                 )
     if todo:
-        log.info("embedded %d bookmark(s)", len(todo))
+        log.info("embedded %d post(s)", len(todo))
     return {"embedded": len(todo)}

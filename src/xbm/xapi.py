@@ -210,6 +210,13 @@ class XClient:
         self.requests = 0
 
     def bookmarks_page(self, *, max_results: int, pagination_token: str | None = None, full: bool = True) -> dict[str, Any]:
+        return self.owned_page("bookmarks", max_results=max_results, pagination_token=pagination_token, full=full)
+
+    def likes_page(self, *, max_results: int, pagination_token: str | None = None, full: bool = True) -> dict[str, Any]:
+        # liked_tweets accepts 5..100
+        return self.owned_page("liked_tweets", max_results=max(5, max_results), pagination_token=pagination_token, full=full)
+
+    def owned_page(self, what: str, *, max_results: int, pagination_token: str | None = None, full: bool = True) -> dict[str, Any]:
         params: dict[str, Any] = {"max_results": max(1, min(100, max_results))}
         if full:
             params.update(FULL_PARAMS)
@@ -219,7 +226,7 @@ class XClient:
         for attempt in range(6):
             token, user_id = access_token(self.conn, self.settings, force=forced, client=self.http)
             try:
-                r = self.http.get(f"{API}/users/{user_id}/bookmarks", params=params, headers={"Authorization": f"Bearer {token}"})
+                r = self.http.get(f"{API}/users/{user_id}/{what}", params=params, headers={"Authorization": f"Bearer {token}"})
             except httpx.TransportError as e:
                 log.warning("X transport error (%s), retrying", e)
                 time.sleep(min(60, 2**attempt))
@@ -241,5 +248,5 @@ class XClient:
             if r.status_code >= 500:
                 time.sleep(min(60, 2**attempt))
                 continue
-            raise XApiError(f"bookmarks HTTP {r.status_code}: {r.text[:300]}")
-        raise XApiError("bookmarks request failed after retries")
+            raise XApiError(f"{what} HTTP {r.status_code}: {r.text[:300]}")
+        raise XApiError(f"{what} request failed after retries")

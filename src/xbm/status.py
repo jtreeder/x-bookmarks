@@ -22,10 +22,12 @@ def _age_h(ts: str | None) -> float | None:
 def report(conn: sqlite3.Connection, settings: Settings) -> dict:
     one = lambda q, *a: conn.execute(q, a).fetchone()[0]
     total = one("SELECT COUNT(*) FROM bookmarks")
+    likes = one("SELECT COUNT(*) FROM likes")
+    indexed = one("SELECT COUNT(*) FROM saved")
     enr = {r[0]: r[1] for r in conn.execute("SELECT status, COUNT(*) FROM enrichment GROUP BY status")}
     embedded = one("SELECT COUNT(*) FROM embed_meta")
     jobs = {}
-    for name in ("cycle", "scout", "mirror", "backup"):
+    for name in ("cycle", "mirror", "backup"):
         last = conn.execute("SELECT * FROM job_runs WHERE job = ? ORDER BY id DESC LIMIT 1", (name,)).fetchone()
         last_ok = conn.execute("SELECT finished_at FROM job_runs WHERE job = ? AND ok = 1 ORDER BY id DESC LIMIT 1", (name,)).fetchone()
         if last:
@@ -51,12 +53,13 @@ def report(conn: sqlite3.Connection, settings: Settings) -> dict:
             problems.append("no successful sync yet" if age is None else f"no successful sync for {age}h")
     if enr.get("failed"):
         problems.append(f"{enr['failed']} bookmark(s) failed enrichment permanently (still keyword-searchable)")
-    if total and embedded < total * 0.95:
-        problems.append(f"only {embedded}/{total} embedded")
+    if indexed and embedded < indexed * 0.95:
+        problems.append(f"only {embedded}/{indexed} embedded")
     return {
         "healthy": not [p for p in problems if "permanently" not in p],
         "problems": problems,
         "bookmarks": total,
+        "likes": likes,
         "oldest": oldest,
         "newest": newest,
         "enrichment": {"done": enr.get("done", 0), "pending": enr.get("pending", 0), "failed": enr.get("failed", 0)},

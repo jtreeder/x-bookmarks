@@ -45,6 +45,11 @@ class Settings(BaseSettings):
     x_client_secret: SecretStr = SecretStr("")
     x_probe_size: int = 5  # first page size when polling; keeps daily cost ~$0.005
     x_page_size: int = 100
+    x_sync_likes: bool = True
+    # first likes import reads this many pages of 100 (authors are billed per user,
+    # so the deep history is pulled on demand with `xbm likes-backfill`)
+    x_likes_initial_pages: int = 1
+    x_likes_initial_size: int = 100  # page size for that first import (5..100)
 
     # Anthropic
     anthropic_api_key: SecretStr = SecretStr("")

@@ -1,4 +1,4 @@
-"""Write path for tweets/bookmarks and the FTS index."""
+"""Write path for tweets, bookmarks, likes and the FTS index."""
 
 from __future__ import annotations
 
@@ -14,10 +14,18 @@ _TWEET_COLS = ["author_id", "author_username", "author_name", "text", "created_a
 def upsert_bookmarks(
     conn: sqlite3.Connection, tweets: list[dict[str, Any]], source: str, *, stamp_seen: bool = True
 ) -> dict[str, int]:
+    return upsert_saved(conn, tweets, source, kind="bookmark", stamp_seen=stamp_seen)
+
+
+def upsert_saved(
+    conn: sqlite3.Connection, tweets: list[dict[str, Any]], source: str, *, kind: str = "bookmark",
+    stamp_seen: bool = True,
+) -> dict[str, int]:
     """Idempotent. New tweets get a pending enrichment row. Existing rows are
     only filled in (never blanked) so a sparse import can't erase a rich one."""
     now = utcnow()
-    new = updated = 0
+    new = updated = added = 0
+    table = "likes" if kind == "like" else "bookmarks"
     with tx(conn):
         for d in tweets:
             row = conn.execute("SELECT pk FROM tweets WHERE id = ?", (d["id"],)).fetchone()
@@ -47,17 +55,25 @@ def upsert_bookmarks(
             # The API has no bookmark timestamp. "First seen by an hourly sync" is a
             # good proxy for new saves, but meaningless for the initial import
             # (everything would read as "today"), where post date is the better proxy.
+            added += conn.execute(f"SELECT 1 FROM {table} WHERE tweet_pk = ?", (pk,)).fetchone() is None
             est = d.get("bookmarked_at_est") or (now if source == "api" and stamp_seen else None)
-            conn.execute(
-                "INSERT INTO bookmarks(tweet_pk, first_seen_at, bookmarked_at_est, sort_index) VALUES(?, ?, ?, ?) "
-                "ON CONFLICT(tweet_pk) DO UPDATE SET "
-                "  bookmarked_at_est = COALESCE(bookmarks.bookmarked_at_est, excluded.bookmarked_at_est), "
-                "  sort_index = COALESCE(bookmarks.sort_index, excluded.sort_index)",
-                (pk, now, est, d.get("sort_index")),
-            )
+            if kind == "like":
+                conn.execute(
+                    "INSERT INTO likes(tweet_pk, first_seen_at, liked_at_est) VALUES(?, ?, ?) "
+                    "ON CONFLICT(tweet_pk) DO UPDATE SET liked_at_est = COALESCE(likes.liked_at_est, excluded.liked_at_est)",
+                    (pk, now, est),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO bookmarks(tweet_pk, first_seen_at, bookmarked_at_est, sort_index) VALUES(?, ?, ?, ?) "
+                    "ON CONFLICT(tweet_pk) DO UPDATE SET "
+                    "  bookmarked_at_est = COALESCE(bookmarks.bookmarked_at_est, excluded.bookmarked_at_est), "
+                    "  sort_index = COALESCE(bookmarks.sort_index, excluded.sort_index)",
+                    (pk, now, est, d.get("sort_index")),
+                )
             conn.execute("INSERT OR IGNORE INTO enrichment(tweet_pk) VALUES(?)", (pk,))
             reindex_fts(conn, pk)
-    return {"new": new, "updated": updated}
+    return {"new": new, "updated": updated, "added": added}
 
 
 def reindex_fts(conn: sqlite3.Connection, pk: int) -> None:

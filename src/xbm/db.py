@@ -162,6 +162,21 @@ MIGRATIONS: list[str] = [
         users     INTEGER NOT NULL DEFAULT 0
     );
     """,
+    # 5: likes, plus one "saved" view (bookmarks + likes) that search/embed read from
+    """
+    CREATE TABLE likes (
+        tweet_pk      INTEGER PRIMARY KEY REFERENCES tweets(pk) ON DELETE CASCADE,
+        first_seen_at TEXT NOT NULL,
+        liked_at_est  TEXT
+    );
+    CREATE INDEX likes_time ON likes(liked_at_est);
+    CREATE VIEW saved AS
+      SELECT tweet_pk, MAX(saved_at) AS saved_at, group_concat(kind, ',') AS kinds FROM (
+        SELECT tweet_pk, bookmarked_at_est AS saved_at, 'bookmark' AS kind FROM bookmarks
+        UNION ALL
+        SELECT tweet_pk, liked_at_est, 'like' FROM likes
+      ) GROUP BY tweet_pk;
+    """,
 ]
 
 

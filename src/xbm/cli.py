@@ -35,6 +35,7 @@ def cmd_cycle(a) -> int:
                 errors = []
                 for name, fn in (
                     ("sync", lambda: sync.sync(c, s)),
+                    ("likes", lambda: sync.sync(c, s, kind="like") if s.x_sync_likes else {"skipped": "disabled"}),
                     ("enrich", lambda: enrich.run(c, s)),
                     ("embed", lambda: embed.run(c, s)),
                 ):
@@ -274,6 +275,15 @@ def main(argv: list[str] | None = None) -> int:
     sp = sub.add_parser("demo", help="one-off budget-capped demo of five X API use cases")
     sp.add_argument("--budget", type=float, default=5.0)
     sp.set_defaults(fn=_demo)
+
+    def _likes_backfill(a):
+        from . import sync
+
+        return _simple_job("likes-backfill", lambda c, s: sync.backfill_likes(c, s, a.pages))
+
+    sp = sub.add_parser("likes-backfill", help="import older likes, N pages of 100 (~$0.5-1 per page)")
+    sp.add_argument("--pages", type=int, default=1)
+    sp.set_defaults(fn=_likes_backfill)
 
     def _people(a):
         from . import people

@@ -81,5 +81,5 @@ def test_upsert_idempotent_and_never_blanks(conn):
 def test_generic_csv_import(conn):
     csv = b"url,text,username\nhttps://x.com/frank/status/555,hello csv,@frank\nnot-a-url,skip,\n"
     r = backfill.import_bytes(conn, csv)
-    assert r == {"format": "csv", "parsed": 1, "new": 1, "updated": 0}
+    assert r == {"format": "csv", "parsed": 1, "new": 1, "updated": 0, "added": 1}
     assert conn.execute("SELECT author_username FROM tweets").fetchone()[0] == "frank"
